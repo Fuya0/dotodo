@@ -37,6 +37,12 @@ await expect('双击进入行内编辑', () => Boolean(rows()[0].querySelector('
 const editor = rows()[0].querySelector('.edit-input');
 const originalText = editor.value;
 editor.value = '改过的内容';
+for (const key of ['Enter', 'Escape']) {
+  const composingKey = new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true });
+  editor.dispatchEvent(composingKey);
+  check(`组词时 ${key} 由候选框处理，不结束行内编辑`,
+    !composingKey.defaultPrevented && document.activeElement === editor && editor.isConnected);
+}
 press(editor, 'Enter');
 await expect('Enter 提交编辑', () => rowTexts()[0] === '改过的内容', () => rowTexts()[0]);
 

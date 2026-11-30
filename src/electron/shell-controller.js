@@ -14,6 +14,7 @@ function createShellController(options) {
     globalShortcut,
     iconPath,
     getWindow,
+    showWindow,
     getSettings,
     onCommand = () => {},
     onError = () => {},
@@ -21,7 +22,7 @@ function createShellController(options) {
     tooltip = 'DoTodo'
   } = options ?? {};
 
-  assertDependencies({ app, Tray, Menu, globalShortcut, iconPath, getWindow, getSettings });
+  assertDependencies({ app, Tray, Menu, globalShortcut, iconPath, getWindow, showWindow, getSettings });
 
   let tray = null;
   let closeHandler = null;
@@ -168,16 +169,6 @@ function createShellController(options) {
     app.on('before-quit', beforeQuitHandler);
   }
 
-  function showWindow() {
-    const window = getWindow();
-    if (!window || (typeof window.isDestroyed === 'function' && window.isDestroyed())) return false;
-    if (typeof window.isMinimized === 'function' && window.isMinimized() &&
-        typeof window.restore === 'function') window.restore();
-    window.show();
-    if (typeof window.focus === 'function') window.focus();
-    return true;
-  }
-
   function hideWindow() {
     const window = getWindow();
     if (!window || (typeof window.isDestroyed === 'function' && window.isDestroyed())) return false;
@@ -187,7 +178,7 @@ function createShellController(options) {
 
   function toggleVisibility() {
     const window = getWindow();
-    if (!window) return false;
+    if (!window || window.isDestroyed?.() || window.isMinimized?.()) return showWindow();
     const visible = typeof window.isVisible === 'function' ? window.isVisible() : true;
     return visible ? hideWindow() : showWindow();
   }
@@ -243,7 +234,7 @@ function createShellController(options) {
   });
 }
 
-function assertDependencies({ app, Tray, Menu, globalShortcut, iconPath, getWindow, getSettings }) {
+function assertDependencies({ app, Tray, Menu, globalShortcut, iconPath, getWindow, showWindow, getSettings }) {
   if (!app || typeof app.setLoginItemSettings !== 'function' || typeof app.quit !== 'function') {
     throw new TypeError('壳层控制器需要 Electron 的 app 对象。');
   }
@@ -258,7 +249,7 @@ function assertDependencies({ app, Tray, Menu, globalShortcut, iconPath, getWind
   if (typeof iconPath !== 'string' || iconPath.length === 0) {
     throw new TypeError('壳层控制器需要托盘图标的绝对路径。');
   }
-  if (typeof getWindow !== 'function' || typeof getSettings !== 'function') {
+  if (typeof getWindow !== 'function' || typeof showWindow !== 'function' || typeof getSettings !== 'function') {
     throw new TypeError('壳层控制器需要窗口与设置的读取函数。');
   }
 }

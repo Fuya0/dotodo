@@ -137,6 +137,13 @@ function createHarness(overrides = {}) {
     platform: overrides.platform || 'win32',
     iconPath: 'C:\\app\\assets\\tray.png',
     getWindow: () => (overrides.noWindow ? null : window),
+    showWindow: () => {
+      if (window.isDestroyed()) window = createWindowFake();
+      if (window.isMinimized?.()) window.restore();
+      window.show();
+      window.focus();
+      return true;
+    },
     getSettings: () => ({ ...settings }),
     onCommand: (intent) => intents.push(intent),
     onError: (error) => calls.push(['onError', error.message]),
@@ -245,12 +252,26 @@ test('托盘左键切换显示时会先恢复最小化窗口', () => {
   let minimized = true;
   harness.window.isMinimized = () => minimized;
   harness.window.restore = () => { minimized = false; };
-  harness.window.visible = false;
+  harness.window.visible = true; // 最小化不保证 isVisible() 为 false。
   harness.controller.initialize();
   harness.trays.at(-1).clickHandler();
   assert.equal(minimized, false);
   assert.equal(harness.window.visible, true);
 });
+
+for (const trigger of ['托盘', '热键']) {
+  test(`${trigger}唤回已销毁窗口而不是查询旧窗口可见性`, () => {
+    const harness = createHarness();
+    harness.controller.initialize();
+    const old = harness.window;
+    old.isDestroyed = () => true;
+    old.isVisible = assert.fail;
+    if (trigger === '托盘') harness.trays[0].clickHandler();
+    else harness.registered.get(GLOBAL_ACCELERATOR)();
+    assert.notEqual(harness.window, old);
+    assert.equal(harness.window.visible, true);
+  });
+}
 
 test('托盘菜单的退出条目会真正退出应用', () => {
   const harness = createHarness();

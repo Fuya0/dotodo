@@ -104,10 +104,10 @@ class JsonStateStore {
     return cloneState(validState);
   }
 
-  importFrom(sourcePath) {
+  importFrom(sourcePath, { launchAtLogin } = {}) {
     const imported = this.#readRequiredState(sourcePath);
-    this.save(imported);
-    return cloneState(imported);
+    if (launchAtLogin !== undefined) imported.settings.launchAtLogin = launchAtLogin;
+    return this.save(imported);
   }
 
   exportTo(destinationPath, state) {

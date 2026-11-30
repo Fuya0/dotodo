@@ -69,7 +69,12 @@ function createDailyTodoEngine(initialState, dependencies) {
   function deleteHistoryTask(date, id) {
     const day = state.history.find((item) => item.date === date);
     if (!day) return failure('找不到该历史日期。');
-    return deleteFromDay(day, id);
+    const result = deleteFromDay(day, id);
+    if (result.ok && day.tasks.length === 0) {
+      // 删成空的历史日立即移除，不显示 0/0；撤销时按 undoRecord 里的 date/closedAt 重建。
+      state.history = state.history.filter((item) => item !== day);
+    }
+    return result;
   }
 
   function deleteFromDay(day, id) {
@@ -82,7 +87,7 @@ function createDailyTodoEngine(initialState, dependencies) {
     clearContinuationLinks(task);
     day.tasks.splice(index, 1);
     const undoToken = dependencies.createId();
-    undoRecord = { token: undoToken, date: day.date, index, task, expiresAt: issuedAt + 6000 };
+    undoRecord = { token: undoToken, date: day.date, closedAt: day.closedAt, index, task, expiresAt: issuedAt + 6000 };
     return success({ undoToken });
   }
 
@@ -95,14 +100,20 @@ function createDailyTodoEngine(initialState, dependencies) {
       undoRecord = null;
       return failure('撤销时间已结束。');
     }
-    const day = findDay(record.date);
-    if (!day || day.tasks.some((task) => task.id === record.task.id)) {
+    let day = findDay(record.date);
+    if ((!day && !record.closedAt) || findTaskById(record.task.id)) {
       return failure('原始任务无法恢复。');
     }
 
     const restored = cloneState(record.task);
     if (!canRestoreContinuationLinks(record.date, restored)) {
       return failure('任务延续关系已经发生变化，无法撤销。');
+    }
+    if (!day) {
+      // 空历史日已被校日清理；只有令牌和延续关系都有效时才把日期放回去。
+      day = { date: record.date, closedAt: record.closedAt, tasks: [] };
+      const older = state.history.findIndex((entry) => entry.date < day.date);
+      state.history.splice(older < 0 ? state.history.length : older, 0, day);
     }
     day.tasks.splice(Math.min(record.index, day.tasks.length), 0, restored);
     restoreContinuationLinks(record.date, restored);
@@ -155,6 +166,7 @@ function createDailyTodoEngine(initialState, dependencies) {
       };
     }
 
+    if (undoRecord?.date === state.activeDay.date) undoRecord.closedAt = now;
     if (state.activeDay.tasks.length > 0) {
       state.activeDay.closedAt = now;
       state.history.unshift(state.activeDay);

@@ -129,7 +129,14 @@ function createWindowController({
    */
   function attachToDesktop() {
     if (!desktopLayer) return;
-    desktopAttachment = desktopLayer.attach(desktopLayer.hwndOf(window));
+    try {
+      desktopAttachment = desktopLayer.attach(desktopLayer.hwndOf(window));
+    } catch (error) {
+      // 桌面层是加分项：挂载抛异常也不能挡住后面的 window.show()，否则窗口
+      // 会一直藏在桌面层后面，用户双击后什么都看不到。
+      desktopAttachment = { attached: false, reason: 'attach-threw' };
+      onError(error);
+    }
     try {
       onDesktopAttachment(desktopAttachment);
     } catch (error) {

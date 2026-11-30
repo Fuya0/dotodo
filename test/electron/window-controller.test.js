@@ -195,6 +195,18 @@ test('挂载失败时照常显示，并把原因留着', () => {
   assert.deepEqual(controller.getDesktopAttachment(), { attached: false, reason: 'desktop-host-missing' });
 });
 
+test('挂载抛异常时窗口照常显示，异常被记录而不中断', () => {
+  const desktopLayer = createFakeDesktopLayer();
+  desktopLayer.attach = () => { throw new Error('koffi 调用失败'); };
+  const { controller, window, errors } = createHarness({ desktopLayer });
+
+  assert.doesNotThrow(() => window.onceListeners.get('ready-to-show')());
+  assert.equal(window.visible, true, '挂载抛异常也不能挡住显示');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0].message, /koffi 调用失败/);
+  assert.deepEqual(controller.getDesktopAttachment(), { attached: false, reason: 'attach-threw' });
+});
+
 test('窗口已经销毁就不再挂载', () => {
   const desktopLayer = createFakeDesktopLayer();
   const { window } = createHarness({ desktopLayer });

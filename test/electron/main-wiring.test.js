@@ -16,16 +16,16 @@ const path = require('node:path');
 
 const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main.js'), 'utf8');
 
-test('macOS 的 activate 路径会重新绑定壳层窗口', () => {
-  // 关掉窗口再从 Dock 唤起会创建新窗口。少了这一次 bindWindow，
-  // 「关闭时隐藏到托盘」在 macOS 上就时灵时不灵。
-  const activate = main.match(/app\.on\('activate',[\s\S]*?\n\}\);/);
-  assert.ok(activate, '找不到 app.on(\'activate\') 处理器。');
-  assert.match(activate[0], /shellController\?\.bindWindow\(\)/);
-  assert.ok(
-    activate[0].indexOf('createAppWindow()') < activate[0].indexOf('bindWindow()'),
-    '必须先建出新窗口，再往它上面绑定'
-  );
+test('Dock、再次启动和壳层唤回共用同一入口，复用窗口控制器的桌面焦点处理', () => {
+  assert.match(main, /app\.on\('activate', showAppWindow\)/);
+  assert.match(main, /app\.on\('second-instance', showAppWindow\)/);
+  assert.match(main, /showWindow: showAppWindow/);
+  const wake = main.match(/function showAppWindow\(\)[\s\S]*?\n\}/)?.[0];
+  assert.ok(wake);
+  assert.match(wake, /isDestroyed\(\)/);
+  assert.match(wake, /createAppWindow\(\)/);
+  assert.match(wake, /\.load\(\)/);
+  assert.match(wake, /windowController\.show\(\)/);
 });
 
 test('退出时三个控制器都被处置', () => {
@@ -79,14 +79,10 @@ test('冒烟模式会汇报壳层启动结果', () => {
   assert.match(main, /DOTODO_SHELL_BOOT/);
 });
 
-test('测试入口下一律不挂桌面层', () => {
-  // 冒烟和交互场景会开出真窗口逐个断言。窗口一挂进桌面就脱离了顶层窗口列表，
-  // tools/ui-check.js 那几百条断言会全部扑空 —— 而且失败信息完全指不到这里，
-  // 只会看起来像"窗口根本没建出来"。
-  const composition = main.match(/const desktopLayer = [\s\S]*?:\s*createDesktopLayer\(\);/);
-  assert.ok(composition, "找不到桌面层的组装（应该是一个 `const desktopLayer = ...` 的择一表达式）。");
-  assert.match(composition[0], /isSmokeTest \|\| driveScript/, '必须由两个测试标记关掉');
-  assert.match(composition[0], /createDesktopLayer\(\{ native: null \}\)/, '关掉时给一个空实现，而不是留 null');
+test('窗口作为普通悬浮窗口启动即见，不挂桌面层', () => {
+  // 1.0.1 实测：挂到 Windows 桌面层后，窗口贴在桌面被普通窗口遮挡（双击后
+  // 「找不到」），而且输入法候选框错位到主屏左上角。改为普通悬浮窗口解决两者。
+  assert.match(main, /const desktopLayer = null;/);
 });
 
 test('窗口控制器拿到桌面层，并且挂载结果会留下日志', () => {

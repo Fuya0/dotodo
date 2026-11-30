@@ -21,7 +21,6 @@ const { formatLocalInstant, millisecondsUntilNextMidnight } = require('./electro
 const { createDayRolloverScheduler } = require('./electron/day-rollover');
 const { createShellController } = require('./electron/shell-controller');
 const { createWindowController } = require('./electron/window-controller');
-const { createDesktopLayer } = require('./electron/desktop-layer');
 const { normalizeWindowBounds } = require('./electron/window-bounds');
 
 /** 主进程主动推快照用的频道。它不走 invoke/handle，所以不在 ipc.js 的 CHANNELS 表里。 */
@@ -41,13 +40,11 @@ const capturePage = readArgument('--capture-page=');
 // 这是 test/ui/ 里那些交互场景的入口：它们真的去点、去按键，然后断言 DOM。
 const driveScript = readArgument('--drive=');
 
-// 桌面层：把窗口挂进 Windows 桌面，让它成为桌面的一部分，而不是一块浮在桌面之上的窗口。
-//
-// 冒烟和交互场景（`--smoke-test` / `--drive=`）会开出真窗口逐个断言，窗口一旦挂进
-// 桌面就脱离了顶层窗口列表，那些断言全都会扑空 —— 所以测试入口下一律不挂。
-const desktopLayer = isSmokeTest || driveScript
-  ? createDesktopLayer({ native: null })
-  : createDesktopLayer();
+// 桌面层已停用：窗口作为普通无边框悬浮窗口，启动即见，且输入法候选框能跟随
+// 输入位置（挂到 Windows 桌面层后候选框会错位到屏幕左上角，见 1.0.1 实测）。
+// `window-controller` 对 `desktopLayer === null` 有完整的降级路径（不挂载、用
+// BrowserWindow 自身的位置与焦点），因此这里直接传 null，而不是留一个空实现。
+const desktopLayer = null;
 const trayIconPath = path.join(__dirname, '..', 'assets', 'tray.png');
 const runtimeWarnings = [];
 let hasUnsavedChanges = false;
@@ -310,6 +307,12 @@ function createDialogs() {
 function createShellAdapter() {
   return Object.freeze({
     openPath: (directory) => electronShell.openPath(directory),
+    getLaunchAtLogin() {
+      const settings = app.getLoginItemSettings();
+      return process.platform === 'win32'
+        ? settings?.executableWillLaunchAtLogin ?? settings?.openAtLogin
+        : settings?.openAtLogin;
+    },
     setLaunchAtLogin(enabled) {
       const result = shellController.setLaunchAtLogin(enabled);
       if (!result.ok) throw new Error(result.error);
@@ -465,6 +468,7 @@ async function initialize() {
     iconPath: trayIconPath,
     platform: process.platform,
     getWindow: () => windowController.getWindow(),
+    showWindow: showAppWindow,
     getSettings: () => engine.getSnapshot().settings,
     onCommand: handleShellIntent,
     onError: (error) => console.error('[DoTodo shell]', error)
@@ -526,17 +530,21 @@ if (printPaths) {
   });
 }
 
-app.on('activate', () => {
-  if (engine && BrowserWindow.getAllWindows().length === 0) {
-    createAppWindow();
-    // macOS：关掉窗口应用不退出，再从 Dock 唤起会走到这里。新窗口必须重新绑定
-    // 「关闭时隐藏到托盘」，否则那个监听还挂在已经被销毁的旧窗口上。
-    shellController?.bindWindow();
-    windowController.load().catch((error) => console.error('[DoTodo activate]', error));
+function showAppWindow() {
+  if (!engine) return false; // 冷启动由 initialize 负责。
+  const window = windowController?.getWindow();
+  if (!window || window.isDestroyed()) {
+    windowController?.dispose();
+    createAppWindow().load().catch((error) => console.error('[DoTodo activate]', error));
+    // 新窗口在 ready-to-show 时才挂入桌面并聚焦。
+  } else {
+    windowController.show();
   }
-});
+  return true;
+}
 
-app.on('second-instance', () => windowController?.show());
+app.on('activate', showAppWindow);
+app.on('second-instance', showAppWindow);
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

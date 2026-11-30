@@ -127,7 +127,6 @@ function render() {
   const settings = deriveSettingsView(state.snapshot);
   renderSettings(settings);
   renderToday(deriveTodayView(state.snapshot));
-  renderHistory(deriveHistoryView(state.snapshot));
   renderPage();
 }
 
@@ -350,6 +349,8 @@ function beginEdit(id, saved = null) {
 
   input.addEventListener('keydown', (event) => {
     event.stopPropagation();
+    // 候选框的确认/取消不是编辑器的确认/取消；229 覆盖合成结束边界的按键。
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       finish(true);
@@ -534,6 +535,8 @@ for (const tab of dom.tabs) {
 
 function renderPage() {
   const isHistory = state.page === 'history';
+  // 隐藏期间只保留快照；切到历史页时再投影、创建列表节点。
+  if (isHistory && state.snapshot) renderHistory(deriveHistoryView(state.snapshot));
   dom.todayPage.hidden = isHistory;
   dom.historyPage.hidden = !isHistory;
   for (const tab of dom.tabs) {

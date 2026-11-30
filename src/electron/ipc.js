@@ -133,10 +133,17 @@ function registerIpc({ ipcMain, engine, store, dialogs, shell, status, prepareSt
   handle(CHANNELS.importData, async () => {
     const sourcePath = await dialogs.chooseImportPath();
     if (!sourcePath) return { ok: false, cancelled: true };
-    const imported = store.importFrom(sourcePath);
+    // 开机启动属于本机：导入不修改登录项；系统不可读时沿用当前偏好。
+    let launchAtLogin = engine.getSnapshot().settings.launchAtLogin;
+    try {
+      const effective = shell.getLaunchAtLogin();
+      if (typeof effective === 'boolean') launchAtLogin = effective;
+    } catch { /* 系统未提供可用的登录项状态。 */ }
+    const imported = store.importFrom(sourcePath, { launchAtLogin });
     if (typeof status.markSaved === 'function') status.markSaved();
     const replacement = engine.replaceState(imported);
     if (!replacement.ok) return replacement;
+    if (typeof shell.syncSettings === 'function') shell.syncSettings(replacement.snapshot.settings);
     const preparation = await prepareState();
     if (preparation && preparation.ok === false) return preparation;
     return preparation?.snapshot

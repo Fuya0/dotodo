@@ -289,6 +289,23 @@ test('invalid state is rejected without replacing the current disk state', (cont
   assert.equal(store.load().state.activeDay.tasks[0].text, '保留内容');
 });
 
+test('导入仅把本机开机启动值写入主文件，并保留导入前的备份', (context) => {
+  const directory = withDirectory(context);
+  const store = new infrastructure.JsonStateStore(directory);
+  const current = populatedState();
+  store.save(current);
+  const imported = populatedState('2026-09-14', '导入内容');
+  imported.settings.launchAtLogin = true;
+  const source = path.join(directory, 'import.json');
+  fs.writeFileSync(source, JSON.stringify(imported));
+
+  const result = store.importFrom(source, { launchAtLogin: false });
+  assert.equal(result.settings.launchAtLogin, false);
+  assert.equal(result.activeDay.tasks[0].text, '导入内容');
+  assert.deepEqual(store.load().state, result);
+  assert.deepEqual(JSON.parse(fs.readFileSync(store.getPaths().backup, 'utf8')), current);
+});
+
 test('invalid import leaves current state unchanged and export can be imported elsewhere', (context) => {
   const directory = withDirectory(context);
   const otherDirectory = withDirectory(context);

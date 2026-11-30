@@ -1,4 +1,4 @@
-﻿const test = require('node:test');
+const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createState, validateState } = require('../../src/domain/state-schema');
 
@@ -112,9 +112,53 @@ test('history is read-only but supports delete and undo', () => {
 
   const deletion = engine.deleteHistoryTask('2026-09-12', 'history-1');
   assert.equal(deletion.ok, true);
-  assert.equal(engine.getSnapshot().history[0].tasks.length, 0);
+  assert.equal(engine.getSnapshot().history.length, 0, '删成空的历史日应立即消失，不显示 0/0');
   assert.equal(engine.undo(deletion.undoToken).ok, true);
   assert.equal(engine.getSnapshot().history[0].tasks[0].text, '昨天');
+});
+
+test('删除多天历史时，先删成的空日期立即消失，不影响其他日期', () => {
+  const state = createState('2026-09-13');
+  state.history.push({
+    date: '2026-09-12',
+    closedAt: '2026-09-13T00:00:00.000+08:00',
+    tasks: [task('history-2', '更早', false, '2026-09-12T09:00:00.000+08:00')]
+  });
+  state.history.push({
+    date: '2026-09-11',
+    closedAt: '2026-09-12T00:00:00.000+08:00',
+    tasks: [
+      task('history-a', '甲', false, '2026-09-11T09:00:00.000+08:00'),
+      task('history-b', '乙', false, '2026-09-11T10:00:00.000+08:00')
+    ]
+  });
+  const engine = createEngine(state);
+
+  // 删掉 9-12 的最后一条 → 9-12 立即消失，9-11 仍保留两条。
+  const first = engine.deleteHistoryTask('2026-09-12', 'history-2');
+  assert.equal(first.ok, true);
+  assert.deepEqual(engine.getSnapshot().history.map((d) => d.date), ['2026-09-11']);
+  assert.equal(engine.getSnapshot().history[0].tasks.length, 2);
+
+  // 再删 9-11 的一条 → 9-11 仍保留一条，不误删别的日期。
+  const second = engine.deleteHistoryTask('2026-09-11', 'history-a');
+  assert.equal(second.ok, true);
+  assert.deepEqual(engine.getSnapshot().history.map((d) => d.date), ['2026-09-11']);
+  assert.equal(engine.getSnapshot().history[0].tasks.length, 1);
+});
+
+test('午夜前删除今天的末项，六秒内仍可在原日期恢复', () => {
+  let now = '2026-09-13T23:59:59+08:00';
+  const engine = createEngine(createState('2026-09-13'), () => now);
+  const original = engine.addTask('跨日撤销').snapshot.activeDay.tasks[0];
+  const { undoToken } = engine.deleteTodayTask(original.id);
+  now = '2026-09-14T00:00:01+08:00';
+  engine.ensureCurrentDay(now);
+  assert.deepEqual(engine.getSnapshot().history, []);
+  const restored = engine.undo(undoToken);
+  assert.equal(restored.ok, true, restored.error);
+  assert.deepEqual(restored.snapshot.history, [{ date: '2026-09-13', closedAt: now, tasks: [original] }]);
+  assert.deepEqual(restored.snapshot.activeDay.tasks, []);
 });
 
 test('moving to a later local date archives Today without carrying tasks', () => {

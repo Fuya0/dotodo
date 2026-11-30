@@ -48,7 +48,7 @@ function createRecordingIpcMain() {
 
 function createHarness(overrides = {}) {
   const calls = [];
-  const snapshot = { schemaVersion: 1, marker: 'current' };
+  const snapshot = { schemaVersion: 1, marker: 'current', settings: { launchAtLogin: false } };
   const commandResult = { ok: true, snapshot: { schemaVersion: 1, marker: 'next' } };
   const engine = {
     getSnapshot: () => snapshot,
@@ -99,6 +99,29 @@ function createHarness(overrides = {}) {
   };
   return { calls, commandResult, dependencies, ipcMain, snapshot };
 }
+
+test('历史日末项删除后，经过 IPC 校日仍能撤销并恢复原归档顺序、时间及延续关系', async () => {
+  const { createState } = require('../../src/domain/state-schema');
+  const { createDailyTodoEngine } = require('../../src/domain/daily-todo-engine');
+  let now = '2026-09-09T08:00:00Z';
+  let id = 0;
+  const engine = createDailyTodoEngine(createState(now.slice(0, 10)), { now: () => now, createId: () => String(++id) });
+  for (const day of ['09', '10', '11', '12']) {
+    now = `2026-09-${day}T08:00:00Z`;
+    engine.ensureCurrentDay(now);
+    engine.addTask(day);
+  }
+  engine.continueTask('2026-09-10', '2');
+  const before = engine.getSnapshot();
+  const harness = createHarness({ engine, prepareState: () => engine.ensureCurrentDay(now) });
+  register(harness);
+  const deleted = await invoke(harness, 'history:delete-task', '2026-09-10', '2');
+  assert.equal(deleted.ok, true);
+  await invoke(harness, 'app:get-status');
+  const restored = await invoke(harness, 'undo:apply', deleted.undoToken);
+  assert.equal(restored.ok, true, restored.error);
+  assert.deepEqual(restored.snapshot, before);
+});
 
 function register(harness) {
   assert.equal(typeof ipcModule.registerIpc, 'function');
@@ -342,6 +365,45 @@ test('open data folder reports Electron openPath error strings', async () => {
   assert.equal(result.ok, false);
   assert.match(result.error, /Access is denied/);
 });
+
+for (const [scenario, readSystem, local, expected] of [
+  ['系统已关闭', () => false, true, false],
+  ['系统已开启', () => true, false, true],
+  ['读取系统失败', () => { throw new Error('unavailable'); }, true, true],
+  ['系统未返回有效值', () => undefined, false, false]
+]) {
+  test(`导入时保留本机开机启动：${scenario}`, async (context) => {
+    const fs = require('node:fs');
+    const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dotodo-import-'));
+    context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const { createState } = require('../../src/domain/state-schema');
+    const { createDailyTodoEngine } = require('../../src/domain/daily-todo-engine');
+    const { JsonStateStore } = require('../../src/infrastructure/json-state-store');
+    const current = createState('2026-09-13');
+    current.settings.launchAtLogin = local;
+    const engine = createDailyTodoEngine(current, { now: () => '2026-09-13T10:00:00Z', createId: () => 'id' });
+    const store = new JsonStateStore(directory);
+    store.save(current);
+    const source = path.join(directory, 'import.json');
+    const imported = createState('2026-09-12');
+    imported.settings.launchAtLogin = !expected;
+    fs.writeFileSync(source, JSON.stringify(imported));
+    const refreshed = [];
+    const harness = createHarness({ engine, store: { importFrom: store.importFrom.bind(store) },
+      dialogs: { chooseImportPath: async () => source },
+      shell: { getLaunchAtLogin: readSystem, syncSettings: () => refreshed.push([
+        engine.getSnapshot().settings.launchAtLogin, store.load().state.settings.launchAtLogin
+      ]) }
+    });
+    register(harness);
+
+    const result = await invoke(harness, 'data:import');
+    assert.equal(result.ok, true);
+    assert.equal(result.snapshot.settings.launchAtLogin, expected);
+    assert.deepEqual(refreshed, [[expected, expected]]);
+    assert.equal(harness.calls.some(([name]) => name === 'setLaunchAtLogin'), false);
+  });
+}
 
 test('import returns the prepared current-day snapshot instead of the stale imported snapshot', async () => {
   const preparedSnapshot = { schemaVersion: 1, marker: 'rolled-to-today' };

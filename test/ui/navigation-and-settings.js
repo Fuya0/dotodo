@@ -78,6 +78,8 @@ check('标题栏有关闭按钮', q('#closeButton') !== null);
 
 /* ---------- 历史任务可删除并撤销（验收清单 3.3） ---------- */
 
+q('.tab[data-page="history"]').click();
+await expect('从今天页进入历史再操作历史任务', () => !q('#historyPage').hidden);
 const historyCountBefore = qa('.history-row').length;
 qa('.history-row .delete-button')[0].click();
 await expect('历史任务被删除', () => qa('.history-row').length === historyCountBefore - 1,
